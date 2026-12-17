@@ -132,3 +132,84 @@ def run_engine(
         raise EngineError("DSP engine did not produce an output file")
 
     return ProcessResult(output_path=output_path, stats=stats)
+
+
+# ---------------------------------------------------------------------------
+# Network simulation (engine/src/net, the swara_netsim binary)
+# ---------------------------------------------------------------------------
+
+def _default_netsim_path() -> str:
+    here = os.path.dirname(os.path.abspath(__file__))
+    repo_root = os.path.abspath(os.path.join(here, "..", ".."))
+    return os.path.join(repo_root, "engine", "build", "net", "swara_netsim")
+
+
+NETSIM_PATH = os.environ.get("SWARA_NETSIM_PATH", _default_netsim_path())
+
+VALID_CODECS = {"pcmu", "opus:16000", "opus:32000", "opus:64000"}
+VALID_PLC = {"pitch", "fade", "zero", "codec"}
+
+
+@dataclass
+class NetsimResult:
+    output_path: str
+    stats: dict
+
+
+def netsim_available() -> bool:
+    return os.path.isfile(NETSIM_PATH) and os.access(NETSIM_PATH, os.X_OK)
+
+
+def run_netsim(
+    input_path: str,
+    codec: str = "pcmu",
+    loss_pct: float = 0.0,
+    jitter_ms: float = 10.0,
+    delay_ms: float = 20.0,
+    playout_ms: float = 60.0,
+    reorder_pct: float = 0.0,
+    plc: str = "pitch",
+    seed: int = 1,
+) -> NetsimResult:
+    """Encode -> RTP -> impaired network -> jitter buffer -> decode, in virtual time.
+
+    Same subprocess approach as run_engine: the binary reads the WAV, writes the
+    received audio and prints one JSON object with stats and per-packet traces.
+    """
+    if codec not in VALID_CODECS:
+        raise EngineError(f"Unknown codec '{codec}'. Valid: {sorted(VALID_CODECS)}")
+    if plc not in VALID_PLC:
+        raise EngineError(f"Unknown PLC mode '{plc}'. Valid: {sorted(VALID_PLC)}")
+    for name, v, lo, hi in (("loss_pct", loss_pct, 0, 50), ("jitter_ms", jitter_ms, 0, 500),
+                            ("delay_ms", delay_ms, 0, 1000), ("playout_ms", playout_ms, 0, 1000),
+                            ("reorder_pct", reorder_pct, 0, 50)):
+        if not (lo <= v <= hi):
+            raise EngineError(f"{name} must be between {lo} and {hi}")
+    if not netsim_available():
+        raise EngineError(f"Network simulator not found at {NETSIM_PATH}. Build it with 'make net' in engine/.")
+
+    work_dir = tempfile.mkdtemp(prefix="swara_net_")
+    output_path = os.path.join(work_dir, f"{uuid.uuid4().hex}.wav")
+    cmd = [
+        NETSIM_PATH, "--input", input_path, "--output", output_path, "--trace",
+        "--codec", codec, "--loss", str(loss_pct), "--jitter-ms", str(jitter_ms),
+        "--delay-ms", str(delay_ms), "--playout-ms", str(playout_ms),
+        "--reorder", str(reorder_pct), "--plc", plc, "--seed", str(int(seed)),
+    ]
+    try:
+        proc = subprocess.run(cmd, capture_output=True, text=True, timeout=120)
+    except subprocess.TimeoutExpired as e:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        raise EngineError("Network simulator timed out") from e
+    if proc.returncode != 0:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        raise EngineError(f"Network simulator failed (exit {proc.returncode}): {proc.stderr.strip()}")
+    try:
+        stats = json.loads(proc.stdout.strip().splitlines()[-1])
+    except (IndexError, json.JSONDecodeError) as e:
+        shutil.rmtree(work_dir, ignore_errors=True)
+        raise EngineError(f"Network simulator produced no valid stats: {e}") from e
+    if not os.path.isfile(output_path):
+        shutil.rmtree(work_dir, ignore_errors=True)
+        raise EngineError("Network simulator did not produce an output file")
+    return NetsimResult(output_path=output_path, stats=stats)

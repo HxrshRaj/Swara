@@ -18,23 +18,30 @@ RUN npm run build
 
 FROM debian:bookworm-slim AS engine-builder
 RUN apt-get update && apt-get install -y --no-install-recommends \
-        build-essential make \
+        build-essential make libopus-dev pkg-config \
     && rm -rf /var/lib/apt/lists/*
 WORKDIR /src/engine
 COPY engine/ ./
-RUN make clean && make
+# swara_engine (DSP) and, for the Network panel, swara_netsim (engine/src/net)
+RUN make clean && make && make build/net/swara_netsim
 
 FROM python:3.11-slim AS runtime
 WORKDIR /app
+
+# libopus runtime for swara_netsim
+RUN apt-get update && apt-get install -y --no-install-recommends libopus0 \
+    && rm -rf /var/lib/apt/lists/*
 
 COPY backend/requirements.txt ./backend/requirements.txt
 RUN pip install --no-cache-dir -r backend/requirements.txt
 
 COPY backend/ ./backend/
 COPY --from=engine-builder /src/engine/build/swara_engine ./engine/build/swara_engine
+COPY --from=engine-builder /src/engine/build/net/swara_netsim ./engine/build/net/swara_netsim
 COPY --from=frontend-builder /src/frontend/dist ./frontend/dist
 
 ENV SWARA_ENGINE_PATH=/app/engine/build/swara_engine
+ENV SWARA_NETSIM_PATH=/app/engine/build/net/swara_netsim
 ENV PORT=8000
 EXPOSE 8000
 

@@ -164,3 +164,10 @@ footer code {
   padding: 0.1rem 0.4rem;
   border-radius: 4px;
 }
+
+/* Network panel */
+.net-results table td:first-child { color: var(--muted, #8a8f98); padding-right: 1rem; }
+.net-results { display: grid; gap: 0.75rem; margin-top: 1rem; }
+.net-trace { margin: 0; }
+.net-trace figcaption { font-size: 0.85rem; opacity: 0.8; margin-bottom: 0.25rem; }
+.net-trace svg { width: 100%; height: 90px; background: rgba(127, 127, 127, 0.08); border-radius: 6px; }

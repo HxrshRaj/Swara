@@ -8,7 +8,10 @@ from fastapi.middleware.cors import CORSMiddleware
 from fastapi.staticfiles import StaticFiles
 from pydantic import BaseModel
 
-from .engine_bridge import EngineError, ENGINE_PATH, VALID_EFFECTS, engine_available, run_engine
+from .engine_bridge import (
+    EngineError, ENGINE_PATH, NETSIM_PATH, VALID_CODECS, VALID_EFFECTS, VALID_PLC,
+    engine_available, netsim_available, run_engine, run_netsim,
+)
 
 app = FastAPI(title="Swara DSP API", description="Real-time audio DSP processing backend")
 
@@ -36,6 +39,7 @@ def health():
         "status": "ok",
         "engine_available": engine_available(),
         "engine_path": ENGINE_PATH,
+        "netsim_available": netsim_available(),
     }
 
 
@@ -122,6 +126,57 @@ async def process_audio(
             effects=effect_list,
             buffer_size=buffer_size,
         )
+    finally:
+        shutil.rmtree(work_dir, ignore_errors=True)
+
+
+class NetworkResponse(BaseModel):
+    audio_base64: str
+    stats: dict
+
+
+@app.get("/api/network/options")
+def network_options():
+    return {"codecs": sorted(VALID_CODECS), "plc": sorted(VALID_PLC), "available": netsim_available()}
+
+
+@app.post("/api/network", response_model=NetworkResponse)
+async def simulate_network(
+    file: UploadFile = File(...),
+    codec: str = Form("pcmu"),
+    loss_pct: float = Form(0.0),
+    jitter_ms: float = Form(10.0),
+    delay_ms: float = Form(20.0),
+    playout_ms: float = Form(60.0),
+    reorder_pct: float = Form(0.0),
+    plc: str = Form("pitch"),
+    seed: int = Form(1),
+):
+    """Send the uploaded audio through RTP over a simulated network and return
+    what the receiver plays out, with jitter / loss / codec statistics and the
+    per-packet jitter and buffer-depth traces."""
+    if not file.filename.lower().endswith(".wav"):
+        raise HTTPException(400, "Only .wav files are supported")
+    work_dir = tempfile.mkdtemp(prefix="swara_net_upload_")
+    input_path = os.path.join(work_dir, "input.wav")
+    try:
+        size = 0
+        with open(input_path, "wb") as f:
+            while chunk := await file.read(1024 * 1024):
+                size += len(chunk)
+                if size > MAX_UPLOAD_BYTES:
+                    raise HTTPException(413, "File too large (max 25 MB)")
+                f.write(chunk)
+        try:
+            result = run_netsim(input_path, codec=codec, loss_pct=loss_pct, jitter_ms=jitter_ms,
+                                delay_ms=delay_ms, playout_ms=playout_ms, reorder_pct=reorder_pct,
+                                plc=plc, seed=seed)
+        except EngineError as e:
+            raise HTTPException(400 if "must be" in str(e) or "Unknown" in str(e) else 500, str(e))
+        with open(result.output_path, "rb") as f:
+            audio_bytes = f.read()
+        shutil.rmtree(os.path.dirname(result.output_path), ignore_errors=True)
+        return NetworkResponse(audio_base64=base64.b64encode(audio_bytes).decode("ascii"), stats=result.stats)
     finally:
         shutil.rmtree(work_dir, ignore_errors=True)
 

@@ -1,5 +1,6 @@
 import { useMemo, useRef, useState } from "react";
 import "./App.css";
+import NetworkPanel from "./NetworkPanel.jsx";
 
 // "" means same-origin (used in production, where the backend serves this
 // built app itself); nullish coalescing keeps that distinct from "unset".
@@ -78,6 +79,7 @@ export default function App() {
   const [error, setError] = useState(null);
   const [processedUrl, setProcessedUrl] = useState(null);
   const [stats, setStats] = useState(null);
+  const [processedBlob, setProcessedBlob] = useState(null);
 
   const fileInputRef = useRef(null);
 
@@ -92,6 +94,7 @@ export default function App() {
     setFile(f);
     setOriginalUrl(URL.createObjectURL(f));
     setProcessedUrl(null);
+    setProcessedBlob(null);
     setStats(null);
     setError(null);
   }
@@ -136,6 +139,7 @@ export default function App() {
       const bytes = Uint8Array.from(atob(data.audio_base64), (c) => c.charCodeAt(0));
       const blob = new Blob([bytes], { type: "audio/wav" });
       setProcessedUrl(URL.createObjectURL(blob));
+      setProcessedBlob(blob);
       setStats(data.stats);
     } catch (e) {
       setError(e.message || String(e));
@@ -262,6 +266,8 @@ export default function App() {
           <LatencyTable stats={stats} />
         </section>
       )}
+
+      {file && <NetworkPanel apiUrl={API_URL} sources={{ original: file, processed: processedBlob }} />}
 
       <footer>
         <p>
