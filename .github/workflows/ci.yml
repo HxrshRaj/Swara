@@ -95,10 +95,50 @@ jobs:
           cc -std=c11 -O2 -Ic/include -pthread c/tests/bench_ring.c c/src/swara_ring.c -o build/bench_ring
           ./build/bench_ring
 
+  net:
+    name: Networking module (RTP/UDP, G.711, Opus, jitter buffer)
+    runs-on: ubuntu-latest
+    defaults:
+      run:
+        working-directory: engine
+    steps:
+      - uses: actions/checkout@v4
+      - run: sudo apt-get update && sudo apt-get install -y libopus-dev pkg-config clang python3-numpy iproute2
+      - name: Build net tools (-Werror)
+        run: make net
+      - name: Unit tests
+        run: make net-test
+      - name: Unit tests under ASan + UBSan
+        run: make net-test-asan
+      - name: Depacketizer fuzz, 1,000,000 random packets (ASan + UBSan)
+        run: make net-fuzz
+      - name: Depacketizer libFuzzer (30 s)
+        run: make net-fuzz-libfuzzer FUZZ_SECS=30
+      - name: Generate test signals
+        run: python3 tools/gen_test_signal.py
+      - name: Real UDP/TCP loopback test
+        run: make net-loopback
+      - name: tc netem loopback test (skips if the kernel has no netem)
+        run: sudo modprobe sch_netem 2>/dev/null || true; sudo python3 tools/net_loopback_test.py --netem
+      - name: Codec benchmark and loss sweep (measured, informational)
+        run: make net-bench
+
+  backend-api:
+    name: Backend API tests (Network endpoint)
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with: { python-version: "3.11" }
+      - run: sudo apt-get update && sudo apt-get install -y libopus-dev pkg-config
+      - run: make -C engine && make -C engine net
+      - run: pip install -r backend/requirements.txt -r backend/requirements-dev.txt
+      - run: python -m pytest -q backend/tests
+
   frontend:
     runs-on: ubuntu-latest
     steps:
       - uses: actions/checkout@v4
       - uses: actions/setup-node@v4
         with: { node-version: 20 }
-      - run: cd frontend && npm ci && npm run build
+      - run: cd frontend && npm ci && npm run lint && npm run build
