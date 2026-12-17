@@ -105,3 +105,75 @@ objc-test: | $(BUILD)
 	$(CC) $(OBJC_FLAGS) -c objc/tests/main.m -o $(BUILD)/objc_main.o
 	$(CC) $(BUILD)/objc_ring.o $(BUILD)/objc_lim.o $(BUILD)/SWRingBuffer.o $(BUILD)/SWLimiter.o $(BUILD)/objc_main.o `gnustep-config --base-libs` -pthread -lm -o $(BUILD)/objc_tests
 	./$(BUILD)/objc_tests
+
+# ---- Networking module: RTP/UDP, G.711, Opus, jitter buffer (src/net/) ----
+# Linux/POSIX only; needs libopus (apt install libopus-dev pkg-config).
+#   make net                 tools in build/net/
+#   make net-test            unit tests      make net-test-asan   same under ASan+UBSan
+#   make net-fuzz            1,000,000 random RTP packets under ASan+UBSan (gcc or clang)
+#   make net-fuzz-libfuzzer  clang libFuzzer on the depacketizer, FUZZ_SECS seconds
+#   make net-bench           codec table + loss sweep on test_audio/ (run gen_test_signal.py first)
+#   make net-loopback        real UDP/TCP loopback test (tools/net_loopback_test.py)
+NET_DIR = src/net
+NET_BUILD = $(BUILD)/net
+OPUS_CFLAGS := $(shell pkg-config --cflags opus 2>/dev/null)
+OPUS_LIBS := $(shell pkg-config --libs opus 2>/dev/null || echo -lopus)
+NET_SAN ?=
+NET_OPT ?= -O2
+NET_CXXFLAGS = -std=c++17 $(NET_OPT) -g -Wall -Wextra -Werror -pthread -Iinclude -I$(NET_DIR) $(OPUS_CFLAGS) $(NET_SAN)
+NET_CFLAGS = -std=c11 $(NET_OPT) -g -Wall -Wextra -Wpedantic -Werror -I$(NET_DIR) $(NET_SAN)
+NET_LIBS = $(OPUS_LIBS) -lm -pthread
+NET_LIB_SRCS = $(NET_DIR)/rtp.c $(NET_DIR)/g711.c $(NET_DIR)/codec.cpp $(NET_DIR)/audio_util.cpp \
+               $(NET_DIR)/jitter_buffer.cpp $(NET_DIR)/stream.cpp $(NET_DIR)/netsim_core.cpp
+NET_HDRS = $(wildcard $(NET_DIR)/*.h) include/latency.h include/wav_io.h
+NET_TOOLS = $(NET_BUILD)/swara_netsim $(NET_BUILD)/swara_codec_bench $(NET_BUILD)/swara_rtp_send \
+            $(NET_BUILD)/swara_rtp_recv $(NET_BUILD)/swara_netctl
+
+.PHONY: net net-test net-test-asan net-fuzz net-fuzz-libfuzzer net-bench net-loopback
+
+net: $(NET_TOOLS)
+
+$(NET_BUILD):
+	mkdir -p $(NET_BUILD)
+
+# The library is rebuilt per configuration (plain / sanitizer) into its own archive.
+$(NET_BUILD)/libswaranet$(NET_TAG).a: $(NET_LIB_SRCS) $(NET_HDRS) src/wav_io.cpp | $(NET_BUILD)
+	rm -rf $(NET_BUILD)/obj$(NET_TAG) && mkdir -p $(NET_BUILD)/obj$(NET_TAG)
+	$(CC) $(NET_CFLAGS) -c $(NET_DIR)/rtp.c -o $(NET_BUILD)/obj$(NET_TAG)/rtp.o
+	$(CC) $(NET_CFLAGS) -c $(NET_DIR)/g711.c -o $(NET_BUILD)/obj$(NET_TAG)/g711.o
+	for f in codec audio_util jitter_buffer stream netsim_core; do \
+	  $(CXX) $(NET_CXXFLAGS) -c $(NET_DIR)/$$f.cpp -o $(NET_BUILD)/obj$(NET_TAG)/$$f.o || exit 1; done
+	$(CXX) -std=c++17 $(NET_OPT) -g -Wall -pthread -Iinclude $(NET_SAN) -c src/wav_io.cpp -o $(NET_BUILD)/obj$(NET_TAG)/wav_io.o
+	ar rcs $@ $(NET_BUILD)/obj$(NET_TAG)/*.o
+
+$(NET_BUILD)/swara_%: $(NET_DIR)/%.cpp $(NET_BUILD)/libswaranet.a
+	$(CXX) $(NET_CXXFLAGS) $< $(NET_BUILD)/libswaranet.a $(NET_LIBS) -o $@
+
+$(NET_BUILD)/swara_netsim: $(NET_DIR)/netsim.cpp $(NET_BUILD)/libswaranet.a
+	$(CXX) $(NET_CXXFLAGS) $< $(NET_BUILD)/libswaranet.a $(NET_LIBS) -o $@
+
+net-test: $(NET_BUILD)/libswaranet.a
+	$(CXX) $(NET_CXXFLAGS) tests/net/test_net.cpp $(NET_BUILD)/libswaranet.a $(NET_LIBS) -o $(NET_BUILD)/test_net
+	./$(NET_BUILD)/test_net
+
+net-test-asan:
+	$(MAKE) $(NET_BUILD)/libswaranet_asan.a NET_TAG=_asan NET_OPT=-O1 NET_SAN="-fsanitize=address,undefined -fno-sanitize-recover=all"
+	$(CXX) $(NET_CXXFLAGS) -O1 -fsanitize=address,undefined -fno-sanitize-recover=all tests/net/test_net.cpp \
+	  $(NET_BUILD)/libswaranet_asan.a $(NET_LIBS) -o $(NET_BUILD)/test_net_asan
+	./$(NET_BUILD)/test_net_asan
+
+net-fuzz: | $(NET_BUILD)
+	$(CC) -std=c11 -g -O1 -DFUZZ_STANDALONE -fsanitize=address,undefined -fno-sanitize-recover=all -I$(NET_DIR) \
+	  tests/net/fuzz_rtp.c $(NET_DIR)/rtp.c -o $(NET_BUILD)/fuzz_rtp_standalone
+	./$(NET_BUILD)/fuzz_rtp_standalone 1000000
+
+net-fuzz-libfuzzer: | $(NET_BUILD)
+	clang -std=c11 -g -O1 -fsanitize=fuzzer,address,undefined -I$(NET_DIR) tests/net/fuzz_rtp.c $(NET_DIR)/rtp.c -o $(NET_BUILD)/fuzz_rtp
+	./$(NET_BUILD)/fuzz_rtp -max_total_time=$(FUZZ_SECS)
+
+net-bench: net
+	./$(NET_BUILD)/swara_codec_bench test_audio/two_tone.wav test_audio/burst_noise.wav test_audio/music_like.wav
+	./$(NET_BUILD)/swara_netsim --input test_audio/music_like.wav --repeat 20 --sweep --delay-ms 20 --jitter-ms 10 --playout-ms 60
+
+net-loopback: net
+	python3 tools/net_loopback_test.py
