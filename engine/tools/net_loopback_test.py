@@ -155,7 +155,7 @@ def netem_main():
     print("| codec | netem | sent | received | lost | loss | late | RFC 3550 jitter (ms) | SNR (dB) |")
     print("|---|---|---:|---:|---:|---:|---:|---:|---:|")
     for f, s, lp in rows:
-        print(f"| {f['codec']} | delay 20ms ±10ms, loss 5% | {s['sent']} | {f['received']} | {f['lost']} | "
+        print(f"| {f['codec']} | delay 20ms +/-10ms, loss 5% | {s['sent']} | {f['received']} | {f['lost']} | "
               f"{lp:.1f}% | {f['late']} | {f['jitter_ms']:.2f} | {f.get('snr_db', 0):.1f} |")
     if failures:
         print(f"{len(failures)} check(s) FAILED: {failures}")
