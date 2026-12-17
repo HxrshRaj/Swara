@@ -1,0 +1,48 @@
+# make net-loopback, 2026-12-17, WSL2 5.15.167.4-microsoft-standard-WSL2
+case: pcmu loss=0% jitter=0-0 ms plc=pitch
+  [PASS] control port up
+  [PASS] START acknowledged
+  [PASS] STATS mid-stream -- received so far 70
+  [PASS] QUIT acknowledged
+  [PASS] all sent packets received -- sent 150 received 150
+  [PASS] every dropped packet detected as lost -- dropped 0 (detectable 0) lost 0
+  [PASS] no parse errors / late packets
+  [PASS] output written
+  [PASS] SNR >= 30.0 dB -- 38.2 dB
+case: pcmu loss=5% jitter=0-10 ms plc=pitch
+  [PASS] control port up
+  [PASS] START acknowledged
+  [PASS] STATS mid-stream -- received so far 66
+  [PASS] QUIT acknowledged
+  [PASS] all sent packets received -- sent 144 received 144
+  [PASS] every dropped packet detected as lost -- dropped 6 (detectable 6) lost 6
+  [PASS] no parse errors / late packets
+  [PASS] output written
+  [PASS] SNR >= 10.0 dB -- 32.4 dB
+case: opus:32000 loss=0% jitter=0-0 ms plc=codec
+  [PASS] control port up
+  [PASS] START acknowledged
+  [PASS] STATS mid-stream -- received so far 71
+  [PASS] QUIT acknowledged
+  [PASS] all sent packets received -- sent 150 received 150
+  [PASS] every dropped packet detected as lost -- dropped 0 (detectable 0) lost 0
+  [PASS] no parse errors / late packets
+  [PASS] output written
+  [PASS] SNR >= 10.0 dB -- 23.5 dB
+case: opus:32000 loss=5% jitter=0-10 ms plc=codec
+  [PASS] control port up
+  [PASS] START acknowledged
+  [PASS] STATS mid-stream -- received so far 67
+  [PASS] QUIT acknowledged
+  [PASS] all sent packets received -- sent 144 received 144
+  [PASS] every dropped packet detected as lost -- dropped 6 (detectable 6) lost 6
+  [PASS] no parse errors / late packets
+  [PASS] output written
+  [PASS] SNR >= 10.0 dB -- 19.0 dB
+| codec | sender loss | jitter | sent | dropped | received | lost (detected) | RFC 3550 jitter (ms) | SNR (dB) | stream time (s) |
+|---|---:|---:|---:|---:|---:|---:|---:|---:|---:|
+| PCMU | 0% | 0-0 ms | 150 | 0 | 150 | 0 | 0.17 | 38.2 | 3.00 |
+| PCMU | 5% | 0-10 ms | 150 | 6 | 144 | 6 | 3.61 | 32.4 | 3.00 |
+| Opus 32k | 0% | 0-0 ms | 150 | 0 | 150 | 0 | 0.25 | 23.5 | 3.00 |
+| Opus 32k | 5% | 0-10 ms | 150 | 6 | 144 | 6 | 3.66 | 19.0 | 3.00 |
+All loopback checks PASSED.
